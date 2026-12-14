@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cyberq"
+version = "0.1.0"
+description = "Queue-based cyberattack recognition (CQGI) and trust-aware signal control (CQTI) at a signalized intersection"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=1.5",
+    "matplotlib>=3.7",
+]
+
+[project.optional-dependencies]
+# Chapter 6 reinforcement learning
+rl = ["gymnasium>=1.0", "stable-baselines3>=2.4", "torch>=2.1"]
+dev = ["pytest>=8"]
+
+# SUMO (>=1.25) is required for simulation and is NOT installed from PyPI here:
+# traci / sumolib / libsumo are taken from $SUMO_HOME/tools (see cyberq/sim/sumo.py).
+
+[tool.setuptools.packages.find]
+include = ["cyberq*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
