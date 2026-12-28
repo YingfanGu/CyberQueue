@@ -219,3 +219,106 @@ class CQGITracker:
         if prev is None:
             return None
         return evaluate_cycle(prev, now, self.params, self.C, self.aggregation)
+
+
+# =========================================================================== #
+# Section 5.2 (revised): movement-level index under adaptive control
+# Equation numbers refer to Ch5_Section5.2_Methodology_revised_v3.docx.
+# Convention: g_i(n) is the *slot* (green + yellow + all-red) and mu_i is calibrated
+# per slot second, so lost time is absorbed in mu_i and L = 0 in Eq. (54).
+# =========================================================================== #
+def equisaturation_share(y: Mapping[str, float], lost_frac: float = 0.0
+                         ) -> Dict[str, float]:
+    """(1 - L/C) * y_i / Y for split phasing, where every movement is critical."""
+    Y = sum(y.values())
+    if Y <= _EPS:
+        n = max(len(y), 1)
+        return {k: (1.0 - lost_frac) / n for k in y}
+    return {k: (1.0 - lost_frac) * v / Y for k, v in y.items()}
+
+
+def reference_share(lam_bar: Mapping[str, float], mu: Mapping[str, float],
+                    c: Mapping[str, float], g_min_slot: Mapping[str, float],
+                    C_bar: float, lost_frac: float = 0.0) -> Dict[str, float]:
+    """Eq. (54): sigma_ref_i = max(g_min/C_bar, c_i (1 - L/C_bar) y_i / Y), y_i = lam_bar_i/mu_i.
+
+    lam_bar_i is the detector-measured arrival rate (trusted), never the CV feed.
+    """
+    y = {k: lam_bar[k] / mu[k] for k in lam_bar}
+    eq = equisaturation_share(y, lost_frac)
+    return {k: max(g_min_slot[k] / C_bar, c[k] * eq[k]) for k in y}
+
+
+def signed_excess(dq: float, lam: float, C_n: float, mu: float, sigma_ref: float,
+                  lam_peak: float) -> float:
+    """Eqs. (64)-(66) with variable cycle: e_i(n) = (min(1,R) - R_peak)/(1 - R_peak).
+
+    R = dQ / (lam * C_i(n)); R_peak = max(0, 1 - mu sigma_ref / lam_peak).
+    """
+    ref = lam * C_n
+    R = dq / ref if ref > _EPS else 0.0
+    Rp = max(0.0, 1.0 - mu * sigma_ref / lam_peak) if lam_peak > _EPS else 0.0
+    denom = 1.0 - Rp
+    if denom <= _EPS:
+        return 0.0
+    return (min(1.0, R) - Rp) / denom
+
+
+def demand_to_benchmark(lam: float, lam_peak: float, mu: float, sigma_ref: float) -> float:
+    """Eq. (71): rho_i = lam / max(lam_peak, mu sigma_ref)."""
+    return lam / max(lam_peak, mu * sigma_ref, _EPS)
+
+
+def noise_level(lam_peak: float, C_n: float, mu: float, g_ref: float, tau: float,
+                kappa: float = 1.0) -> float:
+    """Eq. (76): s_i = sqrt(a_i + tau_i^2), a_i = kappa lam_peak C_i(n) / (mu g_ref)^2."""
+    cap = mu * g_ref
+    a = kappa * lam_peak * C_n / (cap * cap) if cap > _EPS else 0.0
+    return (a + tau * tau) ** 0.5
+
+
+def unjustified_green(g: float, g_ref: float, discharged: float, mu: float) -> float:
+    """Eq. (79): v_i(n) = min(g/g_ref - 1, (g - D/mu)/g_ref)."""
+    if g_ref <= _EPS:
+        return 0.0
+    return min(g / g_ref - 1.0, (g - discharged / mu) / g_ref)
+
+
+def green_ratio(g: float, g_ref: float) -> float:
+    """Eq. (88): phi_i(n) = g / g_ref."""
+    return g / g_ref if g_ref > _EPS else float("nan")
+
+
+def green_utilization(discharged: float, mu: float, g: float) -> float:
+    """Eq. (89): eta_i(n) = D / (mu g)."""
+    cap = mu * g
+    return discharged / cap if cap > _EPS else float("nan")
+
+
+def feed_inconsistency(q_hat: float, q: float) -> float:
+    """Eq. (90), queue form for queue spoofing: |Q_hat - Q| / Q at green onset (Q >= 1)."""
+    return abs(q_hat - q) / max(q, 1.0)
+
+
+def feed_noise_level(theta: float, lam: float, C_n: float) -> float:
+    """Normal level of the feed inconsistency, eps_bar ~ sqrt((1-theta)/(theta lam C))."""
+    if theta <= 0:
+        return float("inf")
+    n = max(lam * C_n, _EPS)
+    return ((1.0 - theta) / (theta * n)) ** 0.5
+
+
+def clearance_reference(q: float, sat: float, lam: float, g_min: float, g_max: float,
+                        censored: bool = False) -> float:
+    """Reference green for the unjustified green (Option A of the S2 study).
+
+    The effective green needed to clear the queue that the trusted roadside sensor
+    sees at green onset, while vehicles keep arriving: q / (s - lam), bounded by the
+    minimum and maximum effective green. If the queue runs past the sensor's range
+    (`censored`), its length is unknown and the reference is set to g_max, so no green
+    on that movement can count as unjustified.
+    """
+    if censored:
+        return g_max
+    rate = max(sat - lam, 0.2 * sat)
+    return min(g_max, max(g_min, q / rate))

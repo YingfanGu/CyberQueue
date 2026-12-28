@@ -180,3 +180,67 @@ class IntersectionSuspicion:
         if approach is not None:
             return self.filters[approach].posterior >= threshold
         return self.intersection_suspicion() >= threshold
+
+
+# =========================================================================== #
+# Section 5.2.6 (revised): Gaussian two-mode sequential rule, Eqs. (80)-(86)
+# =========================================================================== #
+def gaussian_llr(x: float, d: float, sd: float) -> float:
+    """Eqs. (81)-(82): log N(x; d, sd^2) - log N(x; 0, sd^2) = (d x - d^2/2) / sd^2."""
+    return (d * x - 0.5 * d * d) / (sd * sd)
+
+
+def mixture_llr(llrs: Sequence[float]) -> float:
+    """Eq. (83): Lambda = ln( mean_k exp(Lambda_k) ), equally likely attack modes."""
+    m = max(llrs)
+    if m == -math.inf:
+        return m
+    return m + math.log(sum(math.exp(v - m) for v in llrs) / len(llrs))
+
+
+@dataclass
+class GaussianSuspicion:
+    """Hidden two-state Markov chain per movement with Gaussian emissions (Eqs. 80-84).
+
+    `update(stats)` takes {channel: (x, d, sd)}: the observed statistic, its design shift
+    under attack and its standard deviation under normal operation. With one channel
+    this is the single-statistic rule; with q_off = 0 it is the Shiryaev procedure.
+    """
+
+    q_on: float = 0.01
+    q_off: float = 0.05
+    prior: float = 0.01
+    posterior: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.posterior = self.prior
+
+    def reset(self) -> None:
+        self.posterior = self.prior
+
+    def predict(self) -> float:
+        """Eq. (80)."""
+        p = self.posterior
+        return (1.0 - self.q_off) * p + self.q_on * (1.0 - p)
+
+    def update(self, stats: Mapping[str, tuple]) -> float:
+        """Eqs. (81)-(84); channels with a NaN statistic are skipped."""
+        llrs = [gaussian_llr(x, d, sd) for x, d, sd in stats.values()
+                if x == x and sd > 0]
+        pi = self.predict()
+        if not llrs:
+            self.posterior = pi
+            return pi
+        lam = mixture_llr(llrs)
+        log_odds = math.log(pi) - math.log1p(-pi) + lam
+        log_odds = max(min(log_odds, 700.0), -700.0)
+        self.posterior = 1.0 / (1.0 + math.exp(-log_odds))
+        return self.posterior
+
+
+def intersection_probability(p: Mapping[str, float]) -> float:
+    """Eq. (86): P(n) = 1 - prod_i (1 - p_i(n))."""
+    prod = 1.0
+    for v in p.values():
+        prod *= (1.0 - v)
+    return 1.0 - prod

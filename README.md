@@ -43,7 +43,11 @@ cyberq/
   sim/demand.py            per-approach Poisson arrivals (lam_i)
   sim/calibrate.py         measures mu_i*g_i by saturating the plan
   attacks/signal_attacks.py Blockage (Table 12), ReducedGreen beta (Table 13, Eq. 67)
-experiments/ch5_recognition.py   Chapter 5 study
+  control/adaptive.py      queue-responsive adaptive controller (CV-fed, split phasing)
+  sim/cv_feed.py           equipped vehicles (penetration theta) + EVLS queue estimate
+  attacks/cv_attacks.py    QueueSpoof: queue length manipulation (S2, Chen et al. 2018)
+experiments/ch5_recognition.py   Chapter 5 study (fixed-time, proposal Tables 9-13)
+experiments/ch5_s2.py            Chapter 5 S2 study (adaptive control, realistic sensors)
 tests/                           Tables 9-13 acceptance tests, plan/attack/variant tests
 ```
 
@@ -82,3 +86,33 @@ deficit A_i = 1 − D_i/(mu_i g_i), i.e. 1 − beta under a reduced-green attack
   (`test_single_starved_approach_aggregation`); `min`, `max`, `mean` are all reported.
 * **Table 13** values 0.501/0.499 are rounding: at peak demand A_i = 1 − beta exactly
   (`test_reduced_green_closed_form`).
+
+## S2 study (Section 5.2 revised, `experiments/ch5_s2.py`)
+
+```bash
+python experiments/ch5_s2.py --seeds 10 --workers 12 --out results/ch5_s2
+```
+
+* **Attack**: queue length manipulation (S2). One insider reports itself stopped
+  `phantom` jam spacings behind the real queue on the emptiest approach (W); the EVLS
+  estimate the controller uses grows by `phantom` vehicles.
+* **Controller**: at each phase onset, green = clip(7, 60, Q_hat / (s - lam)), split
+  phasing in fixed order N-S-E-W, so the cycle length varies.
+* **Realistic trusted sensors**: stop-line loop (discharges), upstream count station
+  (arrivals; queue growth by input-output counting), advance loop at 120 m, and a 90 m
+  queue camera whose reading is censored when the queue fills it. The whole-lane E2
+  detector is kept as ground truth only.
+* **Saturation flow and lost time** are calibrated separately
+  (`calibrate_saturation`: s ~ 0.48 veh/s, l ~ 5 s per phase), because adaptive slots
+  range from 11 s to 64 s.
+* **Detectors** (same Bayesian rule, Eqs. 80-86): `full` = CQGI excess + unjustified
+  green with the *clearance reference* (green needed to clear the camera queue);
+  `cqgi_only`; `feed_check` = baseline that reads the CV feed.
+* **Calibration** of c_i, tau_i, tau_v_i and the feed-check noise per penetration rate on
+  attack-free training seeds; all metrics on held-out seeds.
+
+| Topic | Decision | Why |
+|---|---|---|
+| Demand | peak N/S/E/W = 0.13/0.12/0.06/0.055 veh/s; off-peak x0.5 | Feasible (degree of saturation ~0.9 at peak). Table 9 demand is ~2.2x capacity on N. |
+| Calibration fix | only windows with a standing queue at both ends | the old cycle-index filter admitted greens that began before vehicles reached the stop line (mu 0.374 instead of 0.44) |
+| Unjustified-green reference | clearance of the camera queue, g_max if censored | the demand-based share of Eq. (54) is too coarse for a controller that sizes each green from the current queue (normal variation ~±50%) |
