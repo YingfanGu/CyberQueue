@@ -18,6 +18,8 @@ class RoadsideSensors:
         self._prev_entry: Dict[str, Set[str]] = {a: set() for a in self.ids}
         self.discharged: Dict[str, int] = {a: 0 for a in self.ids}
         self.arrived: Dict[str, int] = {a: 0 for a in self.ids}
+        self._prev_adv: Dict[str, Set[str]] = {a: set() for a in self.ids}
+        self.advance: Dict[str, int] = {a: 0 for a in self.ids}
 
     @property
     def approaches(self) -> Iterable[str]:
@@ -28,6 +30,14 @@ class RoadsideSensors:
 
     def queues(self) -> Dict[str, int]:
         return {a: self.queue(a) for a in self.ids}
+
+    def camera_queue(self, a: str) -> int:
+        """Halting vehicles inside the short-range camera zone (realistic sensor)."""
+        return int(self.traci.lanearea.getLastStepHaltingNumber(self.ids[a]["cam"]))
+
+    def camera_censored(self, a: str, length: float, spacing: float = 7.5) -> bool:
+        """True when the queue fills the camera zone, so its true length is unknown."""
+        return self.camera_queue(a) >= int(length // spacing) - 1
 
     def vehicles_on_approach(self, a: str) -> int:
         return int(self.traci.lanearea.getLastStepVehicleNumber(self.ids[a]["queue"]))
@@ -42,6 +52,10 @@ class RoadsideSensors:
             now = set(il.getLastStepVehicleIDs(d["entry"]))
             self.arrived[a] += len(now - self._prev_entry[a])
             self._prev_entry[a] = now
+            if "adv" in d:
+                now = set(il.getLastStepVehicleIDs(d["adv"]))
+                self.advance[a] += len(now - self._prev_adv[a])
+                self._prev_adv[a] = now
 
     def counts(self) -> Dict[str, Dict[str, int]]:
         """Cumulative discharges/arrivals per approach since the start."""

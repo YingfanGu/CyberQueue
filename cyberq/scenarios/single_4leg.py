@@ -9,6 +9,10 @@ Sensors (the *trusted roadside channel*, Assumption 4), per approach:
   * E2 lane-area detector over the whole approach lane  -> queue (halting vehicles)
   * E1 induction loop at the stop line                  -> discharges per cycle
   * E1 induction loop near the upstream end             -> arrivals per cycle
+Realistic sensors for the S2 study (the whole-lane E2 above is ground truth only):
+  * E1 advance loop ADVANCE_M upstream of the stop line
+  * E2 "camera" over the last CAMERA_M before the stop line -> short-range queue,
+    censored when the queue reaches the end of the camera zone
 """
 from __future__ import annotations
 
@@ -21,6 +25,8 @@ from xml.sax.saxutils import quoteattr
 from cyberq.sim.sumo import binary, import_sumolib
 
 APPROACHES: Tuple[str, ...] = ("N", "S", "E", "W")
+ADVANCE_M = 120.0      # advance loop distance from the stop line (m)
+CAMERA_M = 90.0        # queue camera range from the stop line (m), cf. Shen et al. (2023)
 
 # Destination approach for each movement, right-hand traffic.
 # e.g. a vehicle from the north (heading south) turning right goes west.
@@ -63,7 +69,8 @@ class ScenarioFiles:
     lane_length: Dict[str, float] = field(default_factory=dict)
 
     def detector_ids(self, a: str) -> Dict[str, str]:
-        return {"queue": f"q_{a}", "stop": f"stop_{a}", "entry": f"entry_{a}"}
+        return {"queue": f"q_{a}", "stop": f"stop_{a}", "entry": f"entry_{a}",
+                "adv": f"adv_{a}", "cam": f"cam_{a}"}
 
 
 def build(out_dir: str | Path, geom: Geometry = Geometry()) -> ScenarioFiles:
@@ -137,5 +144,12 @@ def _write_detectors(files: ScenarioFiles, geom: Geometry) -> None:
         lines.append(
             f'  <inductionLoop id="{ids["entry"]}" lane="{lane}" pos="20.0" '
             f'period="3600" file={out_xml}/>')
+        lines.append(
+            f'  <inductionLoop id="{ids["adv"]}" lane="{lane}" '
+            f'pos="{length - ADVANCE_M:.2f}" period="3600" file={out_xml}/>')
+        lines.append(
+            f'  <laneAreaDetector id="{ids["cam"]}" lane="{lane}" '
+            f'pos="{length - CAMERA_M:.2f}" endPos="{length - 0.5:.2f}" period="3600" '
+            f'file={out_xml}/>')
     lines.append('</additional>')
     files.detectors.write_text("\n".join(lines) + "\n", encoding="utf-8")
